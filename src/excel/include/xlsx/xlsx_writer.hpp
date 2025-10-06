@@ -13,7 +13,7 @@ public:
 
 	explicit XLXSWriter(ClientContext &context, const string &file_name, idx_t sheet_row_limit,
 	                    bool overwrite = true, const string &start_cell = "A1")
-	    : stream(context, file_name), sheet_row_limit(sheet_row_limit),
+	    : stream(context, file_name, overwrite), sheet_row_limit(sheet_row_limit),
 	      overwrite(overwrite), start_cell(start_cell) {
 	}
 

@@ -172,7 +172,7 @@ void mz_stream_duckdb_delete(void **stream) {
 // Zip File Writer
 //-------------------------------------------------------------------------
 
-ZipFileWriter::ZipFileWriter(ClientContext &context, const string &file_name) {
+ZipFileWriter::ZipFileWriter(ClientContext &context, const string &file_name, bool overwrite) {
 	handle = mz_zip_writer_create();
 	stream = mz_stream_duckdb_create();
 	is_entry_open = false;
@@ -187,7 +187,16 @@ ZipFileWriter::ZipFileWriter(ClientContext &context, const string &file_name) {
 	mz_zip_writer_set_compress_level(handle, MZ_COMPRESS_LEVEL_NORMAL);
 	mz_zip_writer_set_compress_method(handle, MZ_COMPRESS_METHOD_DEFLATE);
 
-	if (mz_stream_open(stream, file_name.c_str(), MZ_OPEN_MODE_CREATE | MZ_OPEN_MODE_WRITE) != MZ_OK) {
+	// Determine open mode based on overwrite flag
+	int32_t open_mode;
+	if (overwrite || !fs.FileExists(file_name)) {
+		open_mode = MZ_OPEN_MODE_CREATE | MZ_OPEN_MODE_WRITE;
+	} else {
+		// Open existing file for modification
+		open_mode = MZ_OPEN_MODE_EXISTING | MZ_OPEN_MODE_WRITE;
+	}
+
+	if (mz_stream_open(stream, file_name.c_str(), open_mode) != MZ_OK) {
 		if (duckdb_stream.last_error.empty()) {
 			throw IOException("Failed to open file for writing");
 		} else {
@@ -195,7 +204,7 @@ ZipFileWriter::ZipFileWriter(ClientContext &context, const string &file_name) {
 		}
 	}
 
-	if (mz_zip_writer_open(handle, stream, 0) != MZ_OK) {
+	if (mz_zip_writer_open(handle, stream, !overwrite && fs.FileExists(file_name)) != MZ_OK) {
 		if (duckdb_stream.last_error.empty()) {
 			throw IOException("Failed to open zip for writing");
 		} else {

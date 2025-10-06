@@ -10,7 +10,7 @@ class ClientContext;
 
 class ZipFileWriter {
 public:
-	ZipFileWriter(ClientContext &context, const string &file_name);
+	ZipFileWriter(ClientContext &context, const string &file_name, bool overwrite = true);
 	~ZipFileWriter();
 
 	// Delete copy
