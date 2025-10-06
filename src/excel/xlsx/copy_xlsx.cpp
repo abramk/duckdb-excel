@@ -86,6 +86,8 @@ struct WriteXLSXData final : TableFunctionData {
 	string sheet_name;
 	idx_t sheet_row_limit;
 	bool header;
+	bool overwrite;
+	string start_cell;
 };
 
 static void ParseCopyToOptions(const unique_ptr<WriteXLSXData> &data,
@@ -144,6 +146,42 @@ static void ParseCopyToOptions(const unique_ptr<WriteXLSXData> &data,
 	} else {
 		data->sheet_row_limit = XLSX_MAX_CELL_ROWS;
 	}
+
+	// Find the overwrite option
+	const auto overwrite_opt = options.find("overwrite");
+	if (overwrite_opt != options.end()) {
+		if (overwrite_opt->second.size() != 1) {
+			throw BinderException("overwrite option must be a single boolean value");
+		}
+		string error_msg;
+		Value bool_val;
+		if (!overwrite_opt->second.back().DefaultTryCastAs(LogicalType::BOOLEAN, bool_val, &error_msg)) {
+			throw BinderException("Overwrite option must be a single boolean value");
+		}
+		if (bool_val.IsNull()) {
+			throw BinderException("Overwrite option must be a single boolean value");
+		}
+		data->overwrite = BooleanValue::Get(bool_val);
+	} else {
+		data->overwrite = true;
+	}
+
+	// Find the start_cell option
+	const auto start_cell_opt = options.find("start_cell");
+	if (start_cell_opt != options.end()) {
+		if (start_cell_opt->second.size() != 1) {
+			throw BinderException("Start cell option must be a single string value");
+		}
+		if (start_cell_opt->second.back().type() != LogicalType::VARCHAR) {
+			throw BinderException("Start cell option must be a single string value");
+		}
+		if (start_cell_opt->second.back().IsNull()) {
+			throw BinderException("Start cell option must be a single string value");
+		}
+		data->start_cell = StringValue::Get(start_cell_opt->second.back());
+	} else {
+		data->start_cell = "A1";
+	}
 }
 
 static unique_ptr<FunctionData> Bind(ClientContext &context, CopyFunctionBindInput &input, const vector<string> &names,
@@ -171,7 +209,7 @@ struct GlobalWriteXLSXData final : public GlobalFunctionData {
 	vector<unique_ptr<Expression>> conversion_expressions;
 
 	GlobalWriteXLSXData(ClientContext &context, const string &file_path, const WriteXLSXData &data)
-	    : writer(context, file_path, data.sheet_row_limit), executor(context) {
+	    : writer(context, file_path, data.sheet_row_limit, data.overwrite, data.start_cell), executor(context) {
 
 		// Initialize the expression executor
 		for (idx_t col_idx = 0; col_idx < data.column_types.size(); col_idx++) {

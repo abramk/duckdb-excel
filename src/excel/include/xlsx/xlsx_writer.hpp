@@ -11,8 +11,10 @@ public:
 	                const vector<LogicalType> &sql_column_types);
 	void EndSheet();
 
-	explicit XLXSWriter(ClientContext &context, const string &file_name, idx_t sheet_row_limit_p)
-	    : stream(context, file_name), sheet_row_limit(sheet_row_limit_p) {
+	explicit XLXSWriter(ClientContext &context, const string &file_name, idx_t sheet_row_limit,
+	                    bool overwrite = true, const string &start_cell = "A1")
+	    : stream(context, file_name), sheet_row_limit(sheet_row_limit),
+	      overwrite(overwrite), start_cell(start_cell) {
 	}
 
 	void WriteNumberCell(const string_t &value);
@@ -29,6 +31,7 @@ public:
 	void Finish();
 
 private:
+	static pair<idx_t, idx_t> ParseCellReference(const string &cell_ref);
 	idx_t WriteEscapedXML(const char *str);
 	idx_t WriteEscapedXML(const string &str);
 	idx_t WriteEscapedXML(const char *buffer, idx_t write_size);
@@ -53,11 +56,15 @@ private:
 
 	ZipFileWriter stream;
 	idx_t sheet_row_limit = XLSX_MAX_CELL_ROWS;
+	bool overwrite = true;
+	string start_cell = "A1";
 
 	// Current sheet data;
 	string row_str = "1";
 	idx_t row_idx = 0;
 	idx_t col_idx = 0;
+	idx_t start_row_idx = 0;
+	idx_t start_col_idx = 0;
 	bool has_active_sheet = false;
 
 	XLSXSheet active_sheet;
@@ -85,15 +92,23 @@ inline void XLXSWriter::BeginSheet(const string &sheet_name, const vector<string
 	active_sheet.sql_column_names = sql_column_names;
 	active_sheet.sql_column_types = sql_column_types;
 
+	// Parse start cell to get starting position
+	auto start_pos = ParseCellReference(start_cell);
+	start_col_idx = start_pos.first;
+	start_row_idx = start_pos.second;
+	row_idx = start_row_idx;
+	col_idx = start_col_idx;
+	row_str = std::to_string(row_idx + 1);
+
 	D_ASSERT(sql_column_names.size() == sql_column_types.size());
 	const auto column_count = sql_column_names.size();
 
 	// Generate sheet column names
 	active_sheet.sheet_column_names.resize(column_count);
 	for (idx_t col_idx = 0; col_idx < column_count; col_idx++) {
-		// Convert number to excel column name, e.g. 0 -> A, 1 -> B, 25 -> Z, 26 -> AA, etc.
+		// Convert number to excel column name, accounting for start column offset
 		string col_name;
-		idx_t col_num = col_idx + 1;
+		idx_t col_num = col_idx + start_col_idx + 1;
 		while (col_num > 0) {
 			col_name = static_cast<char>('A' + (col_num - 1) % 26) + col_name;
 			col_num = (col_num - 1) / 26;
@@ -145,10 +160,12 @@ inline void XLXSWriter::EndSheet() {
 	row_str = "1";
 	row_idx = 0;
 	col_idx = 0;
+	start_row_idx = 0;
+	start_col_idx = 0;
 }
 
 inline void XLXSWriter::WriteNumberCell(const string_t &value) {
-	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx] + row_str + "\"><v>");
+	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx - start_col_idx] + row_str + "\"><v>");
 	stream.Write(value.GetData(), value.GetSize());
 	stream.Write("</v></c>");
 
@@ -156,7 +173,7 @@ inline void XLXSWriter::WriteNumberCell(const string_t &value) {
 }
 
 inline void XLXSWriter::WriteBooleanCell(const string_t &value) {
-	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx] + row_str + "\" t=\"b\" s=\"5\"><v>");
+	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx - start_col_idx] + row_str + "\" t=\"b\" s=\"5\"><v>");
 	stream.Write(value.GetData(), value.GetSize());
 	stream.Write("</v></c>");
 
@@ -164,7 +181,7 @@ inline void XLXSWriter::WriteBooleanCell(const string_t &value) {
 }
 
 inline void XLXSWriter::WriteInlineStringCell(const string_t &value) {
-	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx] + row_str + "\" t=\"inlineStr\"><is><t>");
+	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx - start_col_idx] + row_str + "\" t=\"inlineStr\"><is><t>");
 	// We need to escape this string in case it contains XML special characters
 	WriteEscapedXML(value.GetData(), value.GetSize());
 	stream.Write("</t></is></c>");
@@ -173,7 +190,7 @@ inline void XLXSWriter::WriteInlineStringCell(const string_t &value) {
 }
 
 inline void XLXSWriter::WriteDateCell(const string_t &value) {
-	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx] + row_str + "\" s=\"1\"><v>");
+	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx - start_col_idx] + row_str + "\" s=\"1\"><v>");
 	stream.Write(value.GetData(), value.GetSize());
 	stream.Write("</v></c>");
 
@@ -181,7 +198,7 @@ inline void XLXSWriter::WriteDateCell(const string_t &value) {
 }
 
 inline void XLXSWriter::WriteTimeCell(const string_t &value) {
-	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx] + row_str + "\" s=\"3\"><v>");
+	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx - start_col_idx] + row_str + "\" s=\"3\"><v>");
 	stream.Write(value.GetData(), value.GetSize());
 	stream.Write("</v></c>");
 
@@ -189,7 +206,7 @@ inline void XLXSWriter::WriteTimeCell(const string_t &value) {
 }
 
 inline void XLXSWriter::WriteTimestampCell(const string_t &value) {
-	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx] + row_str + "\" s=\"4\"><v>");
+	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx - start_col_idx] + row_str + "\" s=\"4\"><v>");
 	stream.Write(value.GetData(), value.GetSize());
 	stream.Write("</v></c>");
 
@@ -197,7 +214,7 @@ inline void XLXSWriter::WriteTimestampCell(const string_t &value) {
 }
 
 inline void XLXSWriter::WriteTimestampCellNoMilliseconds(const string_t &value) {
-	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx] + row_str + "\" s=\"2\"><v>");
+	stream.Write("<c r=\"" + active_sheet.sheet_column_names[col_idx - start_col_idx] + row_str + "\" s=\"2\"><v>");
 	stream.Write(value.GetData(), value.GetSize());
 	stream.Write("</v></c>");
 
@@ -214,7 +231,7 @@ inline void XLXSWriter::BeginRow() {
 
 inline void XLXSWriter::EndRow() {
 	stream.Write("</row>");
-	col_idx = 0;
+	col_idx = start_col_idx;
 
 	row_idx++;
 	row_str = std::to_string(row_idx + 1);
@@ -446,6 +463,33 @@ inline void XLXSWriter::WritePackageRels() {
 	stream.Write(ENCODING_FRAGMENT);
 	stream.Write(ROOT_RELS);
 	stream.EndFile();
+}
+
+inline pair<idx_t, idx_t> XLXSWriter::ParseCellReference(const string &cell_ref) {
+	// Parse cell reference like "B5" into column and row indices (1, 4) - 0-based
+	if (cell_ref.empty()) {
+		return {0, 0};
+	}
+	
+	idx_t col_idx = 0;
+	idx_t row_idx = 0;
+	idx_t i = 0;
+	
+	// Parse column letters (A=0, B=1, ..., Z=25, AA=26, etc.)
+	while (i < cell_ref.length() && isalpha(cell_ref[i])) {
+		col_idx = col_idx * 26 + (toupper(cell_ref[i]) - 'A' + 1);
+		i++;
+	}
+	col_idx--; // Convert to 0-based
+	
+	// Parse row number
+	while (i < cell_ref.length() && isdigit(cell_ref[i])) {
+		row_idx = row_idx * 10 + (cell_ref[i] - '0');
+		i++;
+	}
+	row_idx--; // Convert to 0-based
+	
+	return {col_idx, row_idx};
 }
 
 } // namespace duckdb
